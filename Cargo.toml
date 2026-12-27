@@ -1,0 +1,29 @@
+[package]
+name = "ceremony"
+version = "0.1.0"
+edition = "2021"
+description = "Aircue — portable Windows playlist player for local video, PDF, and images"
+publish = false
+
+[lib]
+name = "ceremony"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Aircue"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.31.1"
+egui = "0.31.1"
+libloading = "0.8"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+rusqlite = { version = "0.35", features = ["bundled"] }
+hayro = "0.10.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

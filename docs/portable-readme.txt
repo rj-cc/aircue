@@ -14,10 +14,13 @@ Contents of this folder:
                    and preferences)
 - README.txt       This guide
 
-Supported media:
-- Local videos (MP4, MKV, WebM, MOV, AVI, M4V, WMV, MPG, MPEG, TS)
-- Images (PNG, JPG, JPEG, BMP, GIF, WebP)
-- PDF documents (multi-page)
+Compatible media formats:
+- Video files: MP4, M4V, MOV, MKV, WebM, AVI, WMV, MPG, MPEG, TS
+- Video codecs: H.264/AVC, H.265/HEVC, AV1, VP8, VP9, MPEG-4 Part 2, MPEG-2,
+  and Windows Media Video (WMV2)
+- Audio in videos: AAC, MP3, MP2, AC-3, Opus, Vorbis, WMA, and PCM
+- Images: PNG, JPG, JPEG, BMP, GIF, WebP
+- Documents: PDF, including multi-page PDFs
 - PowerPoint (.pptx) is not supported. In PowerPoint use File > Save As / Export > PDF,
   then add the PDF. Playlist rows saved by earlier versions that point at a .pptx file
   stay in the playlist and are marked "Unsupported, export to PDF".
@@ -58,7 +61,7 @@ Keyboard shortcuts:
 - Esc               Clear Stop / Standby, or exit Fullscreen
 
 Runtime notes:
-- libmpv-2.dll depends on standard Windows system libraries and vulkan-1.dll (provided by
-  Windows 11 GPU drivers).
+- libmpv-2.dll is a slimmer build of the video engine. It depends only on standard
+  Windows system libraries (it does not need vulkan-1.dll).
 - This build was cross-compiled on Linux (x86_64-pc-windows-gnu) and was not launched on
   a Windows machine during packaging.

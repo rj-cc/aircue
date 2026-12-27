@@ -38,7 +38,7 @@ PowerPoint files are not opened directly. Export them to PDF first (in PowerPoin
 
 Aircue is a portable Windows app. Download the zip, extract it, and run it from the folder.
 
-1. Open the [Aircue releases](https://github.com/rj-cc/aircue/releases) page and download [Aircue-portable.zip](https://github.com/rj-cc/aircue/releases/download/v0.1.0/Aircue-portable.zip).
+1. Open the [Aircue releases](https://github.com/rj-cc/aircue/releases) page and download [Aircue-portable.zip](https://github.com/rj-cc/aircue/releases/download/v0.1.1/Aircue-portable.zip).
 2. Extract the zip to any folder, for example on your desktop or a USB drive.
 3. Open the extracted `Aircue-portable` folder and double-click `Aircue.exe`.
 
@@ -69,11 +69,23 @@ Keyboard shortcuts:
 | F11 | Toggle Program window fullscreen |
 | Esc | Clear Stop / Standby, or leave fullscreen |
 
+## Compatible media formats
+
+| Kind | Formats |
+| --- | --- |
+| Video files | MP4, M4V, MOV, MKV, WebM, AVI, WMV, MPG, MPEG, TS |
+| Video codecs | H.264/AVC, H.265/HEVC, AV1, VP8, VP9, MPEG-4 Part 2, MPEG-2, and Windows Media Video (WMV2) |
+| Audio in videos | AAC, MP3, MP2, AC-3, Opus, Vorbis, WMA, and PCM |
+| Images | PNG, JPG, JPEG, BMP, GIF, WebP |
+| Documents | PDF, including multi-page PDFs |
+
+PowerPoint files (`.pptx`) are not opened directly. Export them to PDF first, then add the PDF.
+
 ## Features
 
 | Feature | What it does |
 | --- | --- |
-| Local playlists | Plays local videos (MP4, MKV, WebM, MOV, AVI, and more), images (PNG, JPG, BMP, GIF, WebP), and multi-page PDFs |
+| Local playlists | Plays local videos, images, and multi-page PDFs (see Compatible media formats) |
 | Playlist editor | Create, rename, duplicate, and delete playlists, and add or remove items without copying the files |
 | Drag to reorder | Drag playlist rows by their grip to change the order |
 | Preview and Program | Rehearse in Preview while off air; Program shows the live output only while on air |

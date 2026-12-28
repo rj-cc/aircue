@@ -112,4 +112,6 @@ PowerPoint files (`.pptx`) are not opened directly. Export them to PDF first, th
 
 ## License
 
-No license has been chosen yet.
+Aircue's own code is licensed under the MIT License. See [LICENSE](LICENSE).
+
+The MIT License covers Aircue's own code only. It does not relicense third-party libraries. Those libraries keep their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), including `libmpv-2.dll`, which stays under the GNU Lesser General Public License and is loaded separately beside `Aircue.exe`.

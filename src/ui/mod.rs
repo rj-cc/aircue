@@ -5,7 +5,13 @@ mod theme;
 
 pub use theme::apply_theme;
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Ui, Vec2};
+use egui::{Align, Align2, Color32, FontId, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui, Vec2};
+use shadcn_egui::components::button::{Button as ShadButton, ButtonSize, ButtonVariant};
+use shadcn_egui::components::dialog::{self as shadcn_dialog, Dialog};
+use shadcn_egui::components::input::Input as ShadInput;
+use shadcn_egui::components::separator::Separator;
+use shadcn_egui::components::switch::Switch;
+use shadcn_egui::icons::phosphor;
 
 use crate::app::UiAction;
 use crate::compositor::Transition;
@@ -15,6 +21,7 @@ use crate::overlay::{
     TickerPreset,
 };
 use crate::playback::PlaybackState;
+use crate::store::MediaKind;
 use icons::Icon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +98,32 @@ pub fn layout_shell(body: Rect) -> ShellLayout {
     }
 }
 
+pub fn layout_shell_with_fractions(body: Rect, pl_frac: f32, items_frac: f32) -> ShellLayout {
+    let controls_top = (body.bottom() - CONTROLS_HEIGHT).max(body.top() + 80.0);
+    let upper_bottom = (controls_top - GAP).max(body.top());
+    let upper = Rect::from_min_max(body.min, Pos2::new(body.right(), upper_bottom));
+
+    let inner_width = (upper.width() - GAP * 2.0).max(0.0);
+    let playlists_w = (inner_width * pl_frac).clamp(150.0, (inner_width * 0.36).max(150.0));
+    let items_w = (inner_width * items_frac)
+        .clamp(210.0, (inner_width - playlists_w - 220.0).max(210.0));
+
+    let playlists = Rect::from_min_size(upper.min, Vec2::new(playlists_w, upper.height()));
+    let items = Rect::from_min_size(
+        Pos2::new(playlists.right() + GAP, upper.top()),
+        Vec2::new(items_w, upper.height()),
+    );
+    let preview = Rect::from_min_max(Pos2::new(items.right() + GAP, upper.top()), upper.max);
+    let controls = Rect::from_min_max(Pos2::new(body.left(), controls_top), body.max);
+
+    ShellLayout {
+        playlists,
+        items,
+        preview,
+        controls,
+    }
+}
+
 pub struct EditorModel {
     pub status: String,
     pub player_error: Option<String>,
@@ -150,7 +183,7 @@ impl EditorModel {
 pub fn paint_blank(painter: &egui::Painter, rect: Rect, image: Option<&egui::TextureHandle>) {
     painter.rect_filled(rect, 0.0, Color32::BLACK);
     if let Some(image) = image {
-        let fitted = fit_rect(rect, image.size_vec2());
+        let fitted = fit_rect(rect, image.resolution_vec2());
         painter.image(
             image.id(),
             fitted,
@@ -243,7 +276,7 @@ pub fn draw_editor(ui: &mut Ui, model: &mut EditorModel) -> Vec<UiAction> {
             }
             Err(_) => ui.ctx().load_texture(
                 "aircue-brand-logo",
-                egui::ColorImage::new([1, 1], Color32::TRANSPARENT),
+                egui::ColorImage::new([1, 1], vec![Color32::TRANSPARENT]),
                 egui::TextureOptions::LINEAR,
             ),
         };
@@ -263,163 +296,220 @@ pub fn draw_editor(ui: &mut Ui, model: &mut EditorModel) -> Vec<UiAction> {
         FontId::proportional(22.0),
         theme::ACCENT,
     );
-    if model.on_air {
-        let live_pill = Rect::from_min_size(
-            Pos2::new(header.left() + 132.0, header.center().y - 11.0),
-            Vec2::new(66.0, 22.0),
-        );
-        ui.painter().rect_filled(live_pill, 4.0, Color32::from_rgb(18, 86, 84));
-        ui.painter().rect_stroke(
-            live_pill,
-            4.0,
-            egui::Stroke::new(1.0_f32, theme::ON_AIR),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            live_pill.center(),
-            Align2::CENTER_CENTER,
-            "ON AIR",
-            FontId::proportional(11.0),
+    let (badge_text, badge_fill, badge_stroke, badge_fg) = if model.on_air && model.stopped {
+        (
+            "ON AIR · BLACKOUT",
+            Color32::from_rgb(76, 44, 18),
+            Color32::from_rgb(235, 148, 68),
+            Color32::from_rgb(255, 204, 140),
+        )
+    } else if model.on_air && model.standby {
+        (
+            "ON AIR · STANDBY",
+            Color32::from_rgb(76, 44, 18),
+            Color32::from_rgb(235, 148, 68),
+            Color32::from_rgb(255, 204, 140),
+        )
+    } else if model.on_air {
+        (
+            "ON AIR · LIVE",
+            Color32::from_rgb(16, 76, 74),
             theme::ON_AIR,
-        );
-    }
-
-    // Header right controls: Monitor selector, Fullscreen, Program, Standby, Overlays, Add media
-    let mut rx = header.right() - 16.0;
-
-    let open_w = 122.0;
-    let open_rect = Rect::from_min_size(
-        Pos2::new(rx - open_w, header.center().y - 16.0),
-        Vec2::new(open_w, 32.0),
+            theme::ON_AIR,
+        )
+    } else {
+        (
+            "OFF AIR",
+            Color32::from_rgb(24, 34, 54),
+            theme::BORDER,
+            theme::MUTED,
+        )
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(badge_text.to_owned(), FontId::proportional(11.0), badge_fg);
+    let live_pill = Rect::from_min_size(
+        Pos2::new(header.left() + 130.0, header.center().y - 11.0),
+        Vec2::new(galley.size().x + 18.0, 22.0),
     );
-    rx = open_rect.left() - 8.0;
-    if icon_label_button(
-        ui,
-        open_rect,
-        Icon::Open,
-        "Add media",
-        "Add local videos, images, or PDF files",
-        true,
-        true,
-        theme::ACCENT,
-    ) {
-        actions.push(UiAction::Open);
-    }
-
-    let overlays_w = 104.0;
-    let overlays_rect = Rect::from_min_size(
-        Pos2::new(rx - overlays_w, header.center().y - 16.0),
-        Vec2::new(overlays_w, 32.0),
+    ui.painter().rect_filled(live_pill, 999.0, badge_fill);
+    ui.painter().rect_stroke(
+        live_pill,
+        999.0,
+        Stroke::new(1.0_f32, badge_stroke),
+        egui::StrokeKind::Inside,
     );
-    rx = overlays_rect.left() - 8.0;
-    if icon_label_button(
-        ui,
-        overlays_rect,
-        Icon::Layers,
-        "Overlays",
-        "Configure Logo and Ticker overlays",
-        true,
-        model.overlays_open,
-        theme::ACCENT,
-    ) {
-        actions.push(UiAction::ToggleOverlays);
-    }
+    ui.painter().galley(live_pill.center() - galley.size() * 0.5, galley, badge_fg);
 
-    let standby_w = 102.0;
-    let standby_rect = Rect::from_min_size(
-        Pos2::new(rx - standby_w, header.center().y - 16.0),
-        Vec2::new(standby_w, 32.0),
+    // Header right controls built with shadcn-egui Buttons + Phosphor icons
+    let header_right_rect = Rect::from_min_max(
+        Pos2::new(live_pill.right() + 12.0, header.top() + 8.0),
+        Pos2::new(header.right() - 14.0, header.bottom() - 8.0),
     );
-    rx = standby_rect.left() - 8.0;
-    if icon_label_button(
-        ui,
-        standby_rect,
-        Icon::Standby,
-        "Standby",
-        "Show the black screen or standby image on the output (B)",
-        true,
-        model.standby,
-        Color32::from_rgb(240, 176, 72),
-    ) {
-        actions.push(UiAction::ToggleStandby);
-    }
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(header_right_rect)
+            .layout(Layout::right_to_left(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = theme::SPACE_SM;
 
-    let fs_rect = Rect::from_min_size(
-        Pos2::new(rx - 36.0, header.center().y - 16.0),
-        Vec2::new(36.0, 32.0),
+            if ui
+                .add(
+                    ShadButton::new("Add media")
+                        .icon(phosphor::PLUS)
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Sm),
+                )
+                .on_hover_text("Add local videos, images, or PDF files")
+                .clicked()
+            {
+                actions.push(UiAction::Open);
+            }
+
+            if ui
+                .add(
+                    ShadButton::new("Overlays")
+                        .icon(phosphor::STACK)
+                        .variant(if model.overlays_open {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::Sm),
+                )
+                .on_hover_text("Configure Logo and Ticker overlays")
+                .clicked()
+            {
+                actions.push(UiAction::ToggleOverlays);
+            }
+
+            if ui
+                .add(
+                    ShadButton::new("Standby")
+                        .icon(phosphor::POWER)
+                        .variant(if model.standby {
+                            ButtonVariant::Destructive
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::Sm),
+                )
+                .on_hover_text("Standby: show a black screen or the standby image (B)")
+                .clicked()
+            {
+                actions.push(UiAction::ToggleStandby);
+            }
+
+            if ui
+                .add(
+                    ShadButton::new("Program")
+                        .icon(phosphor::MONITOR_PLAY)
+                        .variant(if model.program_open {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::Sm),
+                )
+                .on_hover_text("Open or close the audience Program output window")
+                .clicked()
+            {
+                actions.push(UiAction::OpenProgram);
+            }
+
+            if ui
+                .add(
+                    ShadButton::new("Fullscreen")
+                        .icon(if model.program_fullscreen {
+                            phosphor::ARROWS_IN
+                        } else {
+                            phosphor::ARROWS_OUT
+                        })
+                        .variant(if model.program_fullscreen {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::Sm),
+                )
+                .on_hover_text("Toggle fullscreen on the Program display (F11)")
+                .clicked()
+            {
+                actions.push(UiAction::ToggleFullscreen);
+            }
+
+            if !model.monitors.is_empty() && ui.available_width() > 160.0 {
+                let mon_w = ui.available_width().min(200.0);
+                let current_label = model
+                    .monitors
+                    .get(model.selected_monitor)
+                    .map(|m| m.label())
+                    .unwrap_or_else(|| "Primary display".into());
+                egui::ComboBox::from_id_salt("monitor-select")
+                    .width(mon_w - 6.0)
+                    .selected_text(current_label)
+                    .show_ui(ui, |ui| {
+                        for (idx, mon) in model.monitors.iter().enumerate() {
+                            if ui
+                                .selectable_label(model.selected_monitor == idx, mon.label())
+                                .clicked()
+                            {
+                                actions.push(UiAction::SelectMonitor(idx));
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Refresh displays").clicked() {
+                            actions.push(UiAction::RefreshMonitors);
+                        }
+                    });
+            }
+        },
     );
-    rx = fs_rect.left() - 6.0;
-    if place_icon_button(
-        ui,
-        fs_rect,
-        Icon::Fullscreen,
-        "Toggle Program Fullscreen (F11)",
-        true,
-        model.program_fullscreen,
-    ) {
-        actions.push(UiAction::ToggleFullscreen);
-    }
-
-    let prog_w = 104.0;
-    let program_rect = Rect::from_min_size(
-        Pos2::new(rx - prog_w, header.center().y - 16.0),
-        Vec2::new(prog_w, 32.0),
-    );
-    rx = program_rect.left() - 10.0;
-    if icon_label_button(
-        ui,
-        program_rect,
-        Icon::Monitor,
-        "Program",
-        "Open or close the separate Program output window",
-        true,
-        model.program_open,
-        theme::ON_AIR,
-    ) {
-        actions.push(UiAction::OpenProgram);
-    }
-
-    // Monitor selector dropdown when there is space
-    let mon_w = 210.0;
-    if rx - mon_w > header.left() + 205.0 && !model.monitors.is_empty() {
-        let mon_rect = Rect::from_min_size(
-            Pos2::new(rx - mon_w, header.center().y - 13.0),
-            Vec2::new(mon_w, 26.0),
-        );
-        let current_label = model
-            .monitors
-            .get(model.selected_monitor)
-            .map(|m| m.label())
-            .unwrap_or_else(|| "Primary display".into());
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(mon_rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        egui::ComboBox::from_id_salt("monitor-select")
-            .width(mon_w - 6.0)
-            .selected_text(current_label)
-            .show_ui(&mut child, |ui| {
-                for (idx, mon) in model.monitors.iter().enumerate() {
-                    if ui
-                        .selectable_label(model.selected_monitor == idx, mon.label())
-                        .clicked()
-                    {
-                        actions.push(UiAction::SelectMonitor(idx));
-                    }
-                }
-                ui.separator();
-                if ui.button("Refresh displays").clicked() {
-                    actions.push(UiAction::RefreshMonitors);
-                }
-            });
-    }
-
     let body = Rect::from_min_max(
         Pos2::new(full.left() + 14.0, header.bottom() + 12.0),
         Pos2::new(full.right() - 14.0, full.bottom() - 14.0),
     );
-    let layout = layout_shell(body);
+    let split_id = ui.scope_id().with("aircue-column-splits");
+    let (mut pl_frac, mut items_frac) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(f32, f32)>(split_id))
+        .unwrap_or((PLAYLISTS_FRACTION, ITEMS_FRACTION));
+    let layout = layout_shell_with_fractions(body, pl_frac, items_frac);
+
+    // Interactive column resize splitters
+    let usable_w = (body.width() - GAP * 2.0).max(120.0);
+    let split1 = Rect::from_min_max(
+        Pos2::new(layout.playlists.right(), layout.playlists.top()),
+        Pos2::new(layout.items.left(), layout.playlists.bottom()),
+    );
+    let s1_resp = ui.interact(split1, ui.scope_id().with("split_pl_items"), Sense::drag());
+    if s1_resp.hovered() || s1_resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        ui.painter().line_segment(
+            [Pos2::new(split1.center().x, split1.top() + 12.0), Pos2::new(split1.center().x, split1.bottom() - 12.0)],
+            Stroke::new(2.0, theme::ACCENT),
+        );
+    }
+    if s1_resp.dragged() {
+        pl_frac = (pl_frac + s1_resp.drag_delta().x / usable_w).clamp(0.14, 0.34);
+    }
+
+    let split2 = Rect::from_min_max(
+        Pos2::new(layout.items.right(), layout.items.top()),
+        Pos2::new(layout.preview.left(), layout.items.bottom()),
+    );
+    let s2_resp = ui.interact(split2, ui.scope_id().with("split_items_preview"), Sense::drag());
+    if s2_resp.hovered() || s2_resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        ui.painter().line_segment(
+            [Pos2::new(split2.center().x, split2.top() + 12.0), Pos2::new(split2.center().x, split2.bottom() - 12.0)],
+            Stroke::new(2.0, theme::ACCENT),
+        );
+    }
+    if s2_resp.dragged() {
+        items_frac = (items_frac + s2_resp.drag_delta().x / usable_w).clamp(0.20, 0.48);
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(split_id, (pl_frac, items_frac)));
 
     draw_panel(ui, layout.playlists, "Playlists");
     draw_playlists(ui, layout.playlists, model, &mut actions);
@@ -552,19 +642,39 @@ pub fn draw_overlays_window(
     let mut open = model.overlays_open;
     // Open centered over the editor so the whole dialog, including its left edge,
     // is always on screen. The operator can still drag it afterwards.
-    let screen = ctx.screen_rect();
+    let screen = ctx.content_rect();
+    let win_w = 390.0;
     let start_pos = egui::pos2(
-        (screen.center().x - 210.0).max(screen.left() + 12.0),
-        screen.top() + 56.0,
+        (screen.right() - win_w - 20.0).max(screen.left() + 12.0),
+        screen.top() + 66.0,
     );
     egui::Window::new("Overlays — Logo & Ticker")
         .open(&mut open)
-        .default_width(380.0)
+        .default_width(win_w)
         .default_pos(start_pos)
         .constrain(true)
         .resizable(true)
         .collapsible(false)
+        .frame(
+            egui::Frame::window(&ctx.global_style())
+                .fill(theme::PANEL)
+                .stroke(Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_DEFAULT as u8))
+                .inner_margin(egui::Margin::symmetric(16, 14)),
+        )
         .show(ctx, |ui| {
+            ScrollArea::vertical()
+                .max_height((screen.height() - 140.0).max(320.0))
+                .show(ui, |ui| {
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin {
+                            left: 4,
+                            right: 12,
+                            top: 4,
+                            bottom: 8,
+                        })
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
             ui.label(
                 egui::RichText::new("Independent layers — source files are never modified.")
                     .small()
@@ -575,10 +685,17 @@ pub fn draw_overlays_window(
             // --- LOGO ---
             ui.heading(egui::RichText::new("Logo").color(theme::ACCENT).size(15.0));
             ui.horizontal(|ui| {
-                if ui.button("Choose image…").clicked() {
+                if ui
+                    .add(ShadButton::new("Choose image…").icon(phosphor::IMAGE).variant(ButtonVariant::Outline).size(ButtonSize::Sm))
+                    .clicked()
+                {
                     actions.push(UiAction::PickLogo);
                 }
-                if model.logo_texture.is_some() && ui.button("Clear logo").clicked() {
+                if model.logo_texture.is_some()
+                    && ui
+                        .add(ShadButton::new("Clear logo").icon(phosphor::TRASH).variant(ButtonVariant::Ghost).size(ButtonSize::Sm))
+                        .clicked()
+                {
                     actions.push(UiAction::ClearLogo);
                 }
                 if let Some(name) = &model.logo_name {
@@ -640,10 +757,17 @@ pub fn draw_overlays_window(
                 .color(theme::MUTED),
             );
             ui.horizontal(|ui| {
-                if ui.button("Choose image…").clicked() {
+                if ui
+                    .add(ShadButton::new("Choose image…").icon(phosphor::IMAGE).variant(ButtonVariant::Outline).size(ButtonSize::Sm))
+                    .clicked()
+                {
                     actions.push(UiAction::PickStandbyImage);
                 }
-                if model.standby_image_name.is_some() && ui.button("Use plain black").clicked() {
+                if model.standby_image_name.is_some()
+                    && ui
+                        .add(ShadButton::new("Use plain black").icon(phosphor::X).variant(ButtonVariant::Ghost).size(ButtonSize::Sm))
+                        .clicked()
+                {
                     actions.push(UiAction::ClearStandbyImage);
                 }
                 match &model.standby_image_name {
@@ -830,6 +954,8 @@ pub fn draw_overlays_window(
                     });
                 }
             }
+                        });
+                });
         });
     model.overlays_open = open;
 }
@@ -846,7 +972,7 @@ pub fn paint_overlays(
 ) {
     if show_logo {
         if let Some(logo) = logo {
-            let size = logo.size_vec2();
+            let size = logo.resolution_vec2();
             let (x, y, w, h) = logo_cfg.placement(rect.width(), rect.height(), size.x, size.y);
             let logo_rect = Rect::from_min_size(
                 Pos2::new(rect.left() + x, rect.top() + y),
@@ -909,103 +1035,129 @@ pub fn paint_overlays(
 
 fn draw_controls(ui: &mut Ui, rect: Rect, model: &mut EditorModel, actions: &mut Vec<UiAction>) {
     let loaded = model.video_controls;
-    let cy = rect.top() + 64.0;
+    let cy = rect.top() + 62.0;
 
-    let play_icon = if model.state == PlaybackState::Playing {
-        Icon::Pause
-    } else {
-        Icon::Play
-    };
-    let play_tip = if model.state == PlaybackState::Playing {
-        "Pause (Space)"
-    } else {
-        "Play (Space)"
-    };
+    let transport_rect = Rect::from_min_size(
+        Pos2::new(rect.left() + 14.0, cy - 18.0),
+        Vec2::new(386.0, 36.0),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(transport_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let playing = model.state == PlaybackState::Playing;
+            if ui
+                .add_enabled(
+                    loaded,
+                    ShadButton::new(if playing { "Pause" } else { "Play" })
+                        .icon(if playing { phosphor::PAUSE } else { phosphor::PLAY })
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Icon),
+                )
+                .on_hover_text(if playing { "Pause (Space)" } else { "Play (Space)" })
+                .clicked()
+            {
+                actions.push(UiAction::TogglePause);
+            }
 
-    let play_rect = Rect::from_center_size(Pos2::new(rect.left() + 34.0, cy), Vec2::splat(36.0));
-    let stop_rect = Rect::from_center_size(Pos2::new(rect.left() + 78.0, cy), Vec2::splat(36.0));
-    if place_icon_button(ui, play_rect, play_icon, play_tip, loaded, false) {
-        actions.push(UiAction::TogglePause);
-    }
-    if place_icon_button(
-        ui,
-        stop_rect,
-        Icon::Stop,
-        "Stop: blank the output to black or the standby image",
-        true,
-        model.stopped,
-    ) {
-        actions.push(UiAction::Stop);
-    }
-    let prev_rect = Rect::from_center_size(Pos2::new(rect.left() + 122.0, cy), Vec2::splat(36.0));
-    let next_rect = Rect::from_center_size(Pos2::new(rect.left() + 166.0, cy), Vec2::splat(36.0));
-    if place_icon_button(
-        ui,
-        prev_rect,
-        Icon::Previous,
-        "Previous page or item (Left)",
-        true,
-        false,
-    ) {
-        actions.push(UiAction::PrevCue);
-    }
-    if place_icon_button(
-        ui,
-        next_rect,
-        Icon::Next,
-        "Next page or item (Right)",
-        true,
-        false,
-    ) {
-        actions.push(UiAction::NextCue);
-    }
+            if ui
+                .add(
+                    ShadButton::new("Stop")
+                        .icon(phosphor::STOP)
+                        .variant(if model.stopped {
+                            ButtonVariant::Destructive
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::IconSm),
+                )
+                .on_hover_text("Stop: blank the output to black or the standby image")
+                .clicked()
+            {
+                actions.push(UiAction::Stop);
+            }
 
-    let air = Rect::from_min_size(Pos2::new(rect.left() + 194.0, cy - 16.0), Vec2::new(98.0, 32.0));
-    if icon_label_button(
-        ui,
-        air,
-        Icon::OnAir,
-        if model.on_air { "End on air" } else { "Go on air" },
-        "On air: the rundown is live on the Program output and advances by itself (F5). Press again to end.",
-        true,
-        model.on_air,
-        theme::ON_AIR,
-    ) {
-        actions.push(UiAction::GoOnAir);
-    }
+            if ui
+                .add(
+                    ShadButton::new("Previous")
+                        .icon(phosphor::SKIP_BACK)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::IconSm),
+                )
+                .on_hover_text("Previous page or item (Left)")
+                .clicked()
+            {
+                actions.push(UiAction::PrevCue);
+            }
 
-    let loop_btn =
-        Rect::from_min_size(Pos2::new(rect.left() + 300.0, cy - 16.0), Vec2::new(78.0, 32.0));
-    if icon_label_button(
-        ui,
-        loop_btn,
-        Icon::Loop,
-        "Loop",
-        "Loop playlist continuously (L)",
-        true,
-        model.looping,
-        theme::ACCENT,
-    ) {
-        actions.push(UiAction::ToggleLoop);
-    }
+            if ui
+                .add(
+                    ShadButton::new("Next")
+                        .icon(phosphor::SKIP_FORWARD)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::IconSm),
+                )
+                .on_hover_text("Next page or item (Right)")
+                .clicked()
+            {
+                actions.push(UiAction::NextCue);
+            }
 
-    // Properly spaced clock + seek slider so they NEVER overlap!
+            ui.add_space(4.0);
+            if ui
+                .add(
+                    ShadButton::new(if model.on_air { "End on air" } else { "Go on air" })
+                        .icon(phosphor::BROADCAST)
+                        .variant(if model.on_air {
+                            ButtonVariant::Destructive
+                        } else {
+                            ButtonVariant::Default
+                        })
+                        .size(ButtonSize::Sm),
+                )
+                .on_hover_text("On air: the rundown is live on the Program output and advances by itself (F5). Press again to end.")
+                .clicked()
+            {
+                actions.push(UiAction::GoOnAir);
+            }
+
+            if ui
+                .add(
+                    ShadButton::new("Loop")
+                        .icon(phosphor::REPEAT)
+                        .variant(if model.looping {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .size(ButtonSize::Sm),
+                )
+                .on_hover_text("Loop playlist continuously (L)")
+                .clicked()
+            {
+                actions.push(UiAction::ToggleLoop);
+            }
+        },
+    );
+
     let time = format!("{} / {}", clock(model.position), clock(model.duration));
-    let time_left = rect.left() + 392.0;
+    let time_left = rect.left() + 408.0;
     ui.painter().text(
         Pos2::new(time_left, cy),
         Align2::LEFT_CENTER,
         &time,
-        FontId::monospace(14.0),
+        FontId::monospace(13.0),
         theme::TEXT,
     );
 
-    let volume_block = 216.0;
-    let seek_left = time_left + 124.0;
+    let volume_block = 210.0;
+    let seek_left = time_left + 116.0;
     let seek_right = rect.right() - volume_block;
     let seek_rect = Rect::from_min_max(
         Pos2::new(seek_left, cy - 12.0),
-        Pos2::new(seek_right.max(seek_left + 80.0), cy + 12.0),
+        Pos2::new(seek_right.max(seek_left + 60.0), cy + 12.0),
     );
     let duration = model.duration.max(0.1) as f32;
     let mut seek = model
@@ -1021,19 +1173,25 @@ fn draw_controls(ui: &mut Ui, rect: Rect, model: &mut EditorModel, actions: &mut
         actions.push(UiAction::Seek(seek as f64));
     }
 
-    let vol_icon = if model.volume <= 0.5 {
-        Icon::Muted
-    } else {
-        Icon::Volume
-    };
-    let icon_rect = Rect::from_center_size(
-        Pos2::new(seek_rect.right() + 28.0, cy),
-        Vec2::splat(28.0),
+    let vol_icon_rect = Rect::from_center_size(
+        Pos2::new(seek_rect.right() + 24.0, cy),
+        Vec2::splat(20.0),
     );
-    icons::paint_icon(ui.painter(), icon_rect, vol_icon, theme::ACCENT);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(vol_icon_rect), |ui| {
+        theme::icon(
+            ui,
+            if model.volume <= 0.5 {
+                phosphor::SPEAKER_SLASH
+            } else {
+                phosphor::SPEAKER_HIGH
+            },
+            16.0,
+            theme::ACCENT,
+        );
+    });
     let vol_rect = Rect::from_min_max(
-        Pos2::new(icon_rect.right() + 8.0, cy - 12.0),
-        Pos2::new(rect.right() - 52.0, cy + 12.0),
+        Pos2::new(vol_icon_rect.right() + 8.0, cy - 12.0),
+        Pos2::new(rect.right() - 48.0, cy + 12.0),
     );
     let mut volume = model.volume;
     let vol_changed = bar_slider(ui, vol_rect, &mut volume, 0.0, 100.0, true);
@@ -1042,7 +1200,7 @@ fn draw_controls(ui: &mut Ui, rect: Rect, model: &mut EditorModel, actions: &mut
         actions.push(UiAction::Volume(volume));
     }
     ui.painter().text(
-        Pos2::new(rect.right() - 16.0, cy),
+        Pos2::new(rect.right() - 14.0, cy),
         Align2::RIGHT_CENTER,
         format!("{:.0}", model.volume),
         FontId::monospace(13.0),
@@ -1051,7 +1209,6 @@ fn draw_controls(ui: &mut Ui, rect: Rect, model: &mut EditorModel, actions: &mut
 
     let has_standby_image = model.standby_texture.is_some() || model.standby_image_name.is_some();
     let status_text = if model.standby || model.stopped {
-        // One accurate line: black screen, or the chosen standby image.
         let what = if model.standby { "STANDBY" } else { "STOPPED" };
         if has_standby_image {
             format!("{what} — output shows the standby image")
@@ -1064,21 +1221,20 @@ fn draw_controls(ui: &mut Ui, rect: Rect, model: &mut EditorModel, actions: &mut
         format!("Not on air (preview only)  ·  {}", model.status)
     };
     ui.painter().text(
-        Pos2::new(rect.left() + 16.0, rect.bottom() - 16.0),
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 16.0),
         Align2::LEFT_CENTER,
         &status_text,
-        FontId::proportional(13.0),
+        FontId::proportional(theme::FONT_CAPTION),
         theme::MUTED,
     );
     ui.painter().text(
-        Pos2::new(rect.right() - 16.0, rect.bottom() - 16.0),
+        Pos2::new(rect.right() - 14.0, rect.bottom() - 16.0),
         Align2::RIGHT_CENTER,
-        "Left/Right: next page or item  ·  F5 On air (live, auto-advance)  ·  B Standby  ·  L Loop  ·  F11 Fullscreen",
-        FontId::proportional(11.0),
-        Color32::from_rgb(108, 128, 158),
+        "Left/Right: Page/Cue · F5 On air · B Standby · L Loop · F11 Fullscreen",
+        FontId::proportional(theme::FONT_CAPTION),
+        Color32::from_rgb(180, 198, 224),
     );
 }
-
 fn place_icon_button(
     ui: &mut Ui,
     rect: Rect,
@@ -1088,7 +1244,7 @@ fn place_icon_button(
     active: bool,
 ) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, ui.id().with(tooltip), sense);
+    let response = ui.interact(rect, ui.scope_id().with(tooltip), sense);
     let fill = if !enabled {
         Color32::from_rgb(28, 34, 48)
     } else if active {
@@ -1131,7 +1287,7 @@ fn icon_label_button(
     accent: Color32,
 ) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, ui.id().with(label).with(rect.left() as i32), sense);
+    let response = ui.interact(rect, ui.scope_id().with(label).with(rect.left() as i32), sense);
     let fill = if !enabled {
         Color32::from_rgb(28, 34, 48)
     } else if active {
@@ -1189,7 +1345,7 @@ fn bar_slider(
     };
     let response = ui.interact(
         rect,
-        ui.id().with(("bar", rect.left() as i32, rect.top() as i32)),
+        ui.scope_id().with(("bar", rect.left() as i32, rect.top() as i32)),
         sense,
     );
     let mut changed = false;
@@ -1271,7 +1427,7 @@ fn draw_panel(ui: &mut Ui, rect: Rect, title: &str) {
 
 fn text_button(ui: &mut Ui, rect: Rect, label: &str, enabled: bool, active: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, ui.id().with(label).with(rect.left() as i32), sense);
+    let response = ui.interact(rect, ui.scope_id().with(label).with(rect.left() as i32), sense);
     let fill = if !enabled {
         Color32::from_rgb(26, 32, 46)
     } else if active {
@@ -1313,358 +1469,479 @@ fn text_button(ui: &mut Ui, rect: Rect, label: &str, enabled: bool, active: bool
 
 fn draw_playlists(ui: &mut Ui, rect: Rect, model: &mut EditorModel, actions: &mut Vec<UiAction>) {
     let pad = 10.0;
-    let btn_h = 28.0;
-    let y = rect.top() + 42.0;
-    let w = (rect.width() - pad * 2.0 - 6.0) / 2.0;
-    let new_rect = Rect::from_min_size(Pos2::new(rect.left() + pad, y), Vec2::new(w, btn_h));
-    let rename_rect =
-        Rect::from_min_size(Pos2::new(new_rect.right() + 6.0, y), Vec2::new(w, btn_h));
-    let dup_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + pad, y + btn_h + 6.0),
-        Vec2::new(w, btn_h),
-    );
-    let del_rect = Rect::from_min_size(
-        Pos2::new(dup_rect.right() + 6.0, y + btn_h + 6.0),
-        Vec2::new(w, btn_h),
+    let content = Rect::from_min_max(
+        Pos2::new(rect.left() + pad, rect.top() + 40.0),
+        Pos2::new(rect.right() - pad, rect.bottom() - 10.0),
     );
     let has = model.selected_playlist.is_some();
-    if text_button(ui, new_rect, "New", true, false) {
-        actions.push(UiAction::NewPlaylist);
-    }
-    if text_button(ui, rename_rect, "Rename", has, model.renaming) {
-        actions.push(UiAction::StartRename);
-    }
-    if text_button(ui, dup_rect, "Duplicate", has, false) {
-        actions.push(UiAction::DuplicatePlaylist);
-    }
-    if text_button(ui, del_rect, "Delete", has, false) {
-        actions.push(UiAction::DeletePlaylist);
-    }
 
-    let mut list_top = del_rect.bottom() + 10.0;
-    if model.renaming {
-        let edit = Rect::from_min_size(
-            Pos2::new(rect.left() + pad, list_top),
-            Vec2::new(rect.width() - pad * 2.0 - 64.0, 28.0),
-        );
-        ui.put(
-            edit,
-            egui::TextEdit::singleline(&mut model.rename_buffer).hint_text("Playlist name"),
-        );
-        let save = Rect::from_min_size(
-            Pos2::new(edit.right() + 6.0, list_top),
-            Vec2::new(58.0, 28.0),
-        );
-        if text_button(ui, save, "Save", true, false) {
-            actions.push(UiAction::CommitRename);
-        }
-        list_top = edit.bottom() + 8.0;
-    }
+    ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.horizontal(|ui| {
+                let half = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+                ui.allocate_ui_with_layout(Vec2::new(half, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            ShadButton::new("New")
+                                .icon(phosphor::PLUS)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
+                                .expanded(true),
+                        )
+                        .clicked()
+                    {
+                        actions.push(UiAction::NewPlaylist);
+                    }
+                });
+                ui.allocate_ui_with_layout(Vec2::new(half, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            has,
+                            ShadButton::new("Rename")
+                                .icon(phosphor::PENCIL_SIMPLE)
+                                .variant(if model.renaming {
+                                    ButtonVariant::Secondary
+                                } else {
+                                    ButtonVariant::Outline
+                                })
+                                .size(ButtonSize::Xs)
+                                .expanded(true),
+                        )
+                        .clicked()
+                    {
+                        actions.push(UiAction::StartRename);
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                let half = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+                ui.allocate_ui_with_layout(Vec2::new(half, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            has,
+                            ShadButton::new("Duplicate")
+                                .icon(phosphor::COPY)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
+                                .expanded(true),
+                        )
+                        .clicked()
+                    {
+                        actions.push(UiAction::DuplicatePlaylist);
+                    }
+                });
+                ui.allocate_ui_with_layout(Vec2::new(half, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            has,
+                            ShadButton::new("Delete")
+                                .icon(phosphor::TRASH)
+                                .variant(ButtonVariant::Destructive)
+                                .size(ButtonSize::Xs)
+                                .expanded(true),
+                        )
+                        .clicked()
+                    {
+                        actions.push(UiAction::DeletePlaylist);
+                    }
+                });
+            });
 
-    if model.playlists.is_empty() {
-        ui.painter().text(
-            Pos2::new(rect.center().x, list_top + 36.0),
-            Align2::CENTER_CENTER,
-            "No playlist yet",
-            FontId::proportional(15.0),
-            theme::MUTED,
-        );
-        return;
-    }
+            if model.renaming {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let resp = ui.add(
+                        ShadInput::new(&mut model.rename_buffer)
+                            .hint("Playlist name")
+                            .max_width((ui.available_width() - 68.0).max(80.0))
+                            .id_salt("aircue-rename-playlist"),
+                    );
+                    if (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        || ui
+                            .add(
+                                ShadButton::new("Save")
+                                    .icon(phosphor::CHECK)
+                                    .variant(ButtonVariant::Default)
+                                    .size(ButtonSize::Xs),
+                            )
+                            .clicked()
+                    {
+                        actions.push(UiAction::CommitRename);
+                    }
+                });
+            }
 
-    let mut y = list_top;
-    for playlist in &model.playlists {
-        if y + 34.0 > rect.bottom() - 8.0 {
-            break;
-        }
-        let row = Rect::from_min_size(
-            Pos2::new(rect.left() + pad, y),
-            Vec2::new(rect.width() - pad * 2.0, 32.0),
-        );
-        let selected = model.selected_playlist == Some(playlist.id);
-        let response = ui.interact(row, ui.id().with(("playlist", playlist.id)), Sense::click());
-        let fill = if selected {
-            theme::SELECTED
-        } else if response.hovered() {
-            Color32::from_rgb(28, 44, 74)
-        } else {
-            Color32::from_rgb(22, 34, 58)
-        };
-        ui.painter().rect_filled(row, 6.0, fill);
-        ui.painter().text(
-            Pos2::new(row.left() + 10.0, row.center().y),
-            Align2::LEFT_CENTER,
-            &playlist.name,
-            FontId::proportional(14.0),
-            theme::TEXT,
-        );
-        if response.clicked() {
-            actions.push(UiAction::SelectPlaylist(playlist.id));
-        }
-        y += 36.0;
-    }
+            ui.add_space(4.0);
+            ui.add(Separator::new());
+            ui.add_space(4.0);
+
+            if model.playlists.is_empty() {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("No playlist yet")
+                            .size(theme::FONT_BODY)
+                            .color(theme::MUTED),
+                    );
+                });
+                return;
+            }
+
+            ScrollArea::vertical()
+                .id_salt("aircue_playlists_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for playlist in &model.playlists {
+                        let selected = model.selected_playlist == Some(playlist.id);
+                        let (row, response) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 34.0),
+                            Sense::click(),
+                        );
+                        let fill = if selected {
+                            theme::SELECTED
+                        } else if response.hovered() {
+                            Color32::from_rgb(28, 44, 74)
+                        } else {
+                            Color32::from_rgb(21, 32, 54)
+                        };
+                        ui.painter().rect_filled(row, theme::RADIUS_DEFAULT, fill);
+                        if selected || response.has_focus() {
+                            ui.painter().rect_stroke(
+                                row,
+                                theme::RADIUS_DEFAULT,
+                                Stroke::new(1.0, theme::ACCENT),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        let inner = row.shrink2(Vec2::new(10.0, 0.0));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                            ui.horizontal_centered(|ui| {
+                                theme::icon(
+                                    ui,
+                                    phosphor::PLAYLIST,
+                                    15.0,
+                                    if selected { theme::ACCENT } else { theme::MUTED },
+                                );
+                                ui.add_space(6.0);
+                                let mut rt = RichText::new(&playlist.name)
+                                    .size(theme::FONT_BODY)
+                                    .color(theme::TEXT);
+                                if selected {
+                                    rt = rt.strong();
+                                }
+                                ui.label(rt);
+                            });
+                        });
+                        if response.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if response.clicked() {
+                            actions.push(UiAction::SelectPlaylist(playlist.id));
+                        }
+                    }
+                });
+        });
+    });
 }
-
 fn draw_items(ui: &mut Ui, rect: Rect, model: &mut EditorModel, actions: &mut Vec<UiAction>) {
     let pad = 10.0;
     let has_playlist = model.selected_playlist.is_some();
     let has_item = model.selected_item.is_some();
-    let y = rect.top() + 42.0;
-    let gap = 6.0;
-    let w = (rect.width() - pad * 2.0 - gap) / 2.0;
-    let add_rect = Rect::from_min_size(Pos2::new(rect.left() + pad, y), Vec2::new(w, 28.0));
-    let remove_rect =
-        Rect::from_min_size(Pos2::new(add_rect.right() + gap, y), Vec2::new(w, 28.0));
-    if text_button(ui, add_rect, "Add", has_playlist, false) {
-        actions.push(UiAction::AddMedia);
-    }
-    if text_button(ui, remove_rect, "Remove", has_item, false) {
-        actions.push(UiAction::RemoveItem);
-    }
-
     let settings_h = if model.selected_settings.is_some() {
-        118.0
+        146.0
     } else {
         0.0
     };
-    let list_top = y + 38.0;
-    let list_bottom = rect.bottom() - 8.0 - settings_h;
 
-    if !has_playlist {
-        ui.painter().text(
-            Pos2::new(rect.center().x, list_top + 40.0),
-            Align2::CENTER_CENTER,
-            "Select a playlist",
-            FontId::proportional(15.0),
-            theme::MUTED,
-        );
-        return;
-    }
-    if model.items.is_empty() {
-        ui.painter().text(
-            Pos2::new(rect.center().x, list_top + 40.0),
-            Align2::CENTER_CENTER,
-            "No items yet",
-            FontId::proportional(15.0),
-            theme::MUTED,
-        );
-        ui.painter().text(
-            Pos2::new(rect.center().x, list_top + 64.0),
-            Align2::CENTER_CENTER,
-            "Drop files here or use Add",
-            FontId::proportional(13.0),
-            theme::MUTED,
-        );
-    }
+    let content = Rect::from_min_max(
+        Pos2::new(rect.left() + pad, rect.top() + 40.0),
+        Pos2::new(rect.right() - pad, rect.bottom() - 8.0 - settings_h),
+    );
 
-    let mut row_y = list_top;
-    for (index, item) in model.items.iter().enumerate() {
-        if row_y + 40.0 > list_bottom {
-            break;
-        }
-        let row = Rect::from_min_size(
-            Pos2::new(rect.left() + pad, row_y),
-            Vec2::new(rect.width() - pad * 2.0, 38.0),
-        );
-        let response = ui.interact(
-            row,
-            ui.id().with(("item", item.id)),
-            Sense::click_and_drag(),
-        );
-        if response.drag_started() {
-            response.dnd_set_drag_payload(index);
-        }
-        if let Some(from) = response.dnd_release_payload::<usize>() {
-            actions.push(UiAction::Reorder {
-                from: *from,
-                to: index,
+    ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let half = ((ui.available_width() - 6.0) * 0.5).max(60.0);
+                ui.allocate_ui_with_layout(Vec2::new(half, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            has_playlist,
+                            ShadButton::new("Add")
+                                .icon(phosphor::PLUS)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
+                                .expanded(true),
+                        )
+                        .clicked()
+                    {
+                        actions.push(UiAction::AddMedia);
+                    }
+                });
+                ui.allocate_ui_with_layout(Vec2::new(half, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            has_item,
+                            ShadButton::new("Remove")
+                                .icon(phosphor::TRASH)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
+                                .expanded(true),
+                        )
+                        .clicked()
+                    {
+                        actions.push(UiAction::RemoveItem);
+                    }
+                });
             });
-        }
-        let selected = model.selected_item == Some(item.id);
-        let is_live = model.on_air && model.on_air_item_id == Some(item.id);
-        let is_next = model.on_air && model.next_item_id == Some(item.id) && !is_live;
-        let hovered_drop = response.dnd_hover_payload::<usize>().is_some();
-        let fill = if is_live {
-            Color32::from_rgb(16, 68, 86)
-        } else if selected {
-            theme::SELECTED
-        } else if hovered_drop || response.hovered() {
-            Color32::from_rgb(28, 44, 74)
-        } else {
-            Color32::from_rgb(22, 34, 58)
-        };
-        ui.painter().rect_filled(row, 6.0, fill);
-        if is_live {
-            ui.painter().rect_stroke(
-                row,
-                6.0,
-                egui::Stroke::new(1.2_f32, theme::ON_AIR),
-                egui::StrokeKind::Inside,
-            );
-        }
-        if hovered_drop {
-            ui.painter().rect_stroke(
-                row,
-                6.0,
-                egui::Stroke::new(2.0_f32, theme::ACCENT),
-                egui::StrokeKind::Inside,
-            );
-        }
-        // Drag grip: two columns of three dots.
-        let grip_color = if response.dragged() {
-            theme::ACCENT
-        } else {
-            Color32::from_rgb(96, 120, 156)
-        };
-        for col in 0..2 {
-            for dot in 0..3 {
-                ui.painter().circle_filled(
-                    Pos2::new(
-                        row.left() + 10.0 + col as f32 * 5.0,
-                        row.center().y - 6.0 + dot as f32 * 6.0,
-                    ),
-                    1.5,
-                    grip_color,
-                );
+
+            ui.add_space(6.0);
+            ui.add(Separator::new());
+            ui.add_space(6.0);
+
+            if !has_playlist {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("Select a playlist")
+                            .size(theme::FONT_BODY)
+                            .color(theme::MUTED),
+                    );
+                });
+                return;
             }
-        }
-        if response.hovered() && !response.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        }
-        if response.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        }
-        let number = format!("{}", index + 1);
-        ui.painter().text(
-            Pos2::new(row.left() + 26.0, row.center().y),
-            Align2::LEFT_CENTER,
-            number,
-            FontId::monospace(13.0),
-            if is_live { theme::ON_AIR } else { theme::ACCENT },
-        );
-        ui.painter().text(
-            Pos2::new(row.left() + 48.0, row.center().y - 7.0),
-            Align2::LEFT_CENTER,
-            &item.title,
-            FontId::proportional(14.0),
-            theme::TEXT,
-        );
-        let timing = if item.kind == crate::store::MediaKind::Video {
-            if item.advance == "manual" {
-                "Waits for Next".to_string()
+
+            let supported_indices: Vec<usize> = model
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.kind != MediaKind::Pptx && item.kind != MediaKind::Other)
+                .map(|(i, _)| i)
+                .collect();
+            let hidden_pptx_count = model.items.len().saturating_sub(supported_indices.len());
+
+            if supported_indices.is_empty() {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("No items yet")
+                            .size(theme::FONT_BODY)
+                            .color(theme::MUTED),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Drop files here or use Add")
+                            .size(theme::FONT_CAPTION)
+                            .color(theme::MUTED),
+                    );
+                });
             } else {
-                "Auto: when video ends".to_string()
+                ScrollArea::vertical()
+                    .id_salt("aircue_items_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        for (display_num, &index) in supported_indices.iter().enumerate() {
+                            let item = &model.items[index];
+                            let (row, response) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 42.0),
+                                Sense::click_and_drag(),
+                            );
+                            if response.drag_started() {
+                                response.dnd_set_drag_payload(index);
+                            }
+                            if let Some(from) = response.dnd_release_payload::<usize>() {
+                                actions.push(UiAction::Reorder {
+                                    from: *from,
+                                    to: index,
+                                });
+                            }
+                            let selected = model.selected_item == Some(item.id);
+                            let is_live = model.on_air && model.on_air_item_id == Some(item.id);
+                            let is_next = model.on_air && model.next_item_id == Some(item.id) && !is_live;
+                            let hovered_drop = response.dnd_hover_payload::<usize>().is_some();
+
+                            let fill = if is_live {
+                                Color32::from_rgb(16, 68, 86)
+                            } else if selected {
+                                theme::SELECTED
+                            } else if hovered_drop || response.hovered() {
+                                Color32::from_rgb(28, 44, 74)
+                            } else {
+                                Color32::from_rgb(21, 32, 54)
+                            };
+                            ui.painter().rect_filled(row, theme::RADIUS_DEFAULT, fill);
+                            if is_live {
+                                ui.painter().rect_stroke(
+                                    row,
+                                    theme::RADIUS_DEFAULT,
+                                    Stroke::new(1.2_f32, theme::ON_AIR),
+                                    egui::StrokeKind::Inside,
+                                );
+                            } else if hovered_drop {
+                                ui.painter().rect_stroke(
+                                    row,
+                                    theme::RADIUS_DEFAULT,
+                                    Stroke::new(2.0_f32, theme::ACCENT),
+                                    egui::StrokeKind::Inside,
+                                );
+                            } else if selected || response.has_focus() {
+                                ui.painter().rect_stroke(
+                                    row,
+                                    theme::RADIUS_DEFAULT,
+                                    Stroke::new(1.0_f32, theme::ACCENT),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+
+                            if response.hovered() && !response.dragged() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                            }
+                            if response.dragged() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            }
+
+                            let kind_icon = match item.kind {
+                                MediaKind::Video => phosphor::FILM_STRIP,
+                                MediaKind::Pdf => phosphor::FILE_PDF,
+                                MediaKind::Image => phosphor::IMAGE,
+                                MediaKind::Pptx | MediaKind::Other => phosphor::WARNING,
+                            };
+
+                            let inner = row.shrink2(Vec2::new(8.0, 2.0));
+                            ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                                ui.horizontal_centered(|ui| {
+                                    theme::icon(
+                                        ui,
+                                        phosphor::DOTS_SIX_VERTICAL,
+                                        14.0,
+                                        if response.dragged() { theme::ACCENT } else { theme::MUTED },
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(format!("{}", display_num + 1))
+                                            .size(theme::FONT_CAPTION)
+                                            .color(if is_live { theme::ON_AIR } else { theme::MUTED }),
+                                    );
+                                    ui.add_space(4.0);
+                                    theme::icon(ui, kind_icon, 15.0, theme::ACCENT);
+                                    ui.add_space(6.0);
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
+                                        let name_chars = ((inner.width() - 120.0) / 7.2).max(10.0) as usize;
+                                        let label = if item.title.chars().count() > name_chars {
+                                            let mut t: String = item.title.chars().take(name_chars.saturating_sub(1)).collect();
+                                            t.push('…');
+                                            t
+                                        } else {
+                                            item.title.clone()
+                                        };
+                                        ui.label(
+                                            RichText::new(label)
+                                                .size(13.0)
+                                                .strong()
+                                                .color(theme::TEXT),
+                                        );
+                                        let sub = format!(
+                                            "{} · {} · {:.0}s",
+                                            item.kind.as_str(),
+                                            item.advance,
+                                            item.duration_secs
+                                        );
+                                        ui.label(
+                                            RichText::new(sub)
+                                                .size(11.0)
+                                                .color(theme::MUTED),
+                                        );
+                                    });
+                                    if is_live || is_next {
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            let (lbl, col) = if is_live {
+                                                ("LIVE", theme::ON_AIR)
+                                            } else {
+                                                ("NEXT", theme::NEXT)
+                                            };
+                                            ui.label(RichText::new(lbl).size(10.5).strong().color(col));
+                                        });
+                                    }
+                                });
+                            });
+
+                            if response.clicked() {
+                                actions.push(UiAction::SelectItem(item.id));
+                            }
+                        }
+
+                        if hidden_pptx_count > 0 {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{hidden_pptx_count} unsupported PPTX file(s) hidden — export to PDF"
+                                ))
+                                .size(11.0)
+                                .color(theme::MUTED),
+                            );
+                        }
+                    });
             }
-        } else if item.advance == "manual" {
-            "Waits for Next".to_string()
-        } else {
-            format!("Auto: {:.0}s", item.duration_secs)
-        };
-        let detail = if item.unsupported() {
-            format!("{}  ·  Unsupported, export to PDF", item.kind.label())
-        } else if item.missing() {
-            format!("{}  ·  {}  ·  Missing file", item.kind.label(), timing)
-        } else {
-            format!("{}  ·  {}", item.kind.label(), timing)
-        };
-        ui.painter().text(
-            Pos2::new(row.left() + 48.0, row.center().y + 9.0),
-            Align2::LEFT_CENTER,
-            detail,
-            FontId::proportional(11.0),
-            if item.missing() || item.unsupported() {
-                Color32::from_rgb(232, 140, 110)
-            } else {
-                theme::MUTED
-            },
-        );
-        if is_live {
-            let pill = Rect::from_min_size(
-                Pos2::new(row.right() - 62.0, row.center().y - 9.0),
-                Vec2::new(54.0, 18.0),
-            );
-            ui.painter()
-                .rect_filled(pill, 4.0, Color32::from_rgb(18, 92, 88));
-            ui.painter().text(
-                pill.center(),
-                Align2::CENTER_CENTER,
-                "ON AIR",
-                FontId::proportional(10.0),
-                theme::ON_AIR,
-            );
-        } else if is_next {
-            let pill = Rect::from_min_size(
-                Pos2::new(row.right() - 50.0, row.center().y - 9.0),
-                Vec2::new(42.0, 18.0),
-            );
-            ui.painter().rect_filled(pill, 4.0, theme::ACCENT_SOFT);
-            ui.painter().text(
-                pill.center(),
-                Align2::CENTER_CENTER,
-                "NEXT",
-                FontId::proportional(10.0),
-                theme::NEXT,
-            );
-        }
-        if response.clicked() {
-            actions.push(UiAction::SelectItem(item.id));
-        }
-        row_y += 42.0;
-    }
+        });
+    });
 
     if model.hovering_files {
         let drop_zone = Rect::from_min_max(
-            Pos2::new(rect.left() + 8.0, list_top),
-            Pos2::new(rect.right() - 8.0, list_bottom.max(list_top + 60.0)),
+            Pos2::new(rect.left() + 8.0, rect.top() + 78.0),
+            Pos2::new(rect.right() - 8.0, (rect.bottom() - 8.0 - settings_h).max(rect.top() + 138.0)),
         );
         ui.painter().rect_filled(
             drop_zone,
-            8.0,
-            Color32::from_rgba_unmultiplied(24, 72, 132, 160),
+            theme::RADIUS_DEFAULT,
+            Color32::from_rgba_unmultiplied(24, 72, 132, 180),
         );
         ui.painter().rect_stroke(
             drop_zone,
-            8.0,
-            egui::Stroke::new(2.0_f32, theme::ACCENT),
+            theme::RADIUS_DEFAULT,
+            Stroke::new(2.0_f32, theme::ACCENT),
             egui::StrokeKind::Inside,
         );
         ui.painter().text(
             drop_zone.center(),
             Align2::CENTER_CENTER,
             "Drop media files to add to playlist",
-            FontId::proportional(15.0),
+            FontId::proportional(theme::FONT_BODY),
             theme::TEXT,
         );
     }
 
     if let Some(item) = model.selected_settings.clone() {
-        draw_item_settings(ui, rect, &item, actions);
+        let settings_rect = Rect::from_min_max(
+            Pos2::new(rect.left() + pad, rect.bottom() - settings_h),
+            Pos2::new(rect.right() - pad, rect.bottom() - 8.0),
+        );
+        draw_item_settings(ui, settings_rect, &item, actions);
     }
 }
-
 fn draw_item_settings(
     ui: &mut Ui,
     panel: Rect,
     item: &crate::store::PlaylistItem,
     actions: &mut Vec<UiAction>,
 ) {
-    let area = Rect::from_min_max(
-        Pos2::new(panel.left() + 8.0, panel.bottom() - 114.0),
-        Pos2::new(panel.right() - 8.0, panel.bottom() - 8.0),
-    );
+    let area = panel;
     ui.painter()
-        .rect_filled(area, 6.0, Color32::from_rgb(16, 26, 44));
+        .rect_filled(area, theme::RADIUS_DEFAULT, Color32::from_rgb(16, 26, 44));
     ui.painter().rect_stroke(
         area,
-        6.0,
+        theme::RADIUS_DEFAULT,
         egui::Stroke::new(1.0_f32, theme::BORDER),
         egui::StrokeKind::Inside,
     );
     ui.painter().text(
-        Pos2::new(area.left() + 8.0, area.top() + 12.0),
+        Pos2::new(area.left() + 12.0, area.top() + 14.0),
         Align2::LEFT_CENTER,
         "Item settings",
-        FontId::proportional(12.0),
+        FontId::proportional(theme::FONT_CAPTION),
         theme::ACCENT,
     );
 
@@ -1745,10 +2022,24 @@ fn draw_item_settings(
                 .suffix(" s"),
         );
     });
+    inner.add_space(4.0);
     inner.horizontal(|ui| {
-        ui.checkbox(&mut show_logo, "Logo");
-        ui.checkbox(&mut show_ticker, "Ticker");
-        if ui.button("Save settings").clicked() {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add(Switch::new(&mut show_logo));
+        ui.label(RichText::new("Logo").size(theme::FONT_CAPTION).color(theme::TEXT));
+        ui.add_space(4.0);
+        ui.add(Switch::new(&mut show_ticker));
+        ui.label(RichText::new("Ticker").size(theme::FONT_CAPTION).color(theme::TEXT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add(
+                    ShadButton::new("Save")
+                        .icon(phosphor::CHECK)
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Xs),
+                )
+                .clicked()
+            {
             actions.push(UiAction::SaveSettings {
                 item_id: item.id,
                 advance: advance.clone(),
@@ -1758,7 +2049,8 @@ fn draw_item_settings(
                 show_logo,
                 show_ticker,
             });
-        }
+            }
+        });
     });
 
     ui.data_mut(|d| {
@@ -1783,13 +2075,13 @@ pub fn paint_stage(
         Some((Transition::Crossfade, p)) if outgoing.is_some() => {
             let p = p.clamp(0.0, 1.0);
             if let Some(out) = outgoing {
-                let fitted = fit_rect(rect, out.size_vec2());
+                let fitted = fit_rect(rect, out.resolution_vec2());
                 painter.image(out.id(), fitted, uv, Color32::WHITE);
             }
             if let Some(inc) = active {
                 let alpha = (p * 255.0).round() as u8;
                 if alpha > 0 {
-                    let fitted = fit_rect(rect, inc.size_vec2());
+                    let fitted = fit_rect(rect, inc.resolution_vec2());
                     painter.image(inc.id(), fitted, uv, Color32::from_white_alpha(alpha));
                 }
             }
@@ -1798,14 +2090,14 @@ pub fn paint_stage(
             let p = p.clamp(0.0, 1.0);
             if p < 0.5 {
                 if let Some(out) = outgoing {
-                    let fitted = fit_rect(rect, out.size_vec2());
+                    let fitted = fit_rect(rect, out.resolution_vec2());
                     painter.image(out.id(), fitted, uv, Color32::WHITE);
                 }
                 let black_alpha = (p * 2.0 * 255.0).round() as u8;
                 painter.rect_filled(rect, 0.0, Color32::from_black_alpha(black_alpha));
             } else {
                 if let Some(inc) = active {
-                    let fitted = fit_rect(rect, inc.size_vec2());
+                    let fitted = fit_rect(rect, inc.resolution_vec2());
                     painter.image(inc.id(), fitted, uv, Color32::WHITE);
                 }
                 let black_alpha = ((1.0 - p) * 2.0 * 255.0).round() as u8;
@@ -1814,15 +2106,60 @@ pub fn paint_stage(
         }
         Some((Transition::Cut, p)) if p < 1.0 && outgoing.is_some() => {
             if let Some(out) = outgoing {
-                let fitted = fit_rect(rect, out.size_vec2());
+                let fitted = fit_rect(rect, out.resolution_vec2());
                 painter.image(out.id(), fitted, uv, Color32::WHITE);
             }
         }
         _ => {
             if let Some(inc) = active.or(outgoing) {
-                let fitted = fit_rect(rect, inc.size_vec2());
+                let fitted = fit_rect(rect, inc.resolution_vec2());
                 painter.image(inc.id(), fitted, uv, Color32::WHITE);
             }
         }
+    }
+}
+
+/// Renders a modal confirmation dialog before deleting a playlist.
+/// Returns Some(true) if confirmed, Some(false) if canceled/dismissed, None while still open.
+pub fn draw_delete_playlist_dialog(ctx: &egui::Context, playlist_name: &str) -> Option<bool> {
+    let mut open = true;
+    let mut result: Option<bool> = None;
+    let desc = format!(
+        "Delete \"{playlist_name}\"? Your local media files will be left in place."
+    );
+    Dialog::new("aircue-confirm-delete-playlist", "Delete playlist?")
+        .description(&desc)
+        .width(380.0)
+        .show(ctx, &mut open, |ui| {
+            shadcn_dialog::footer(ui, |ui| {
+                if ui
+                    .add(
+                        ShadButton::new("Cancel")
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm),
+                    )
+                    .clicked()
+                {
+                    result = Some(false);
+                }
+                if ui
+                    .add(
+                        ShadButton::new("Delete")
+                            .icon(phosphor::TRASH)
+                            .variant(ButtonVariant::Destructive)
+                            .size(ButtonSize::Sm),
+                    )
+                    .clicked()
+                {
+                    result = Some(true);
+                }
+            });
+        });
+    if result.is_some() {
+        result
+    } else if !open {
+        Some(false)
+    } else {
+        None
     }
 }

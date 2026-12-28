@@ -54,12 +54,13 @@ fn drawn_shell_contains_region_labels_and_open_video() {
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1180.0, 740.0))),
         ..Default::default()
     };
-    let output = ctx.run(input, |ctx| {
-        ceremony::ui::apply_theme(ctx);
+    ceremony::ui::apply_theme(&ctx);
+    let mut output = ctx.run_ui(input, |ui| {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ctx, |ui| ceremony::ui::draw_shell(ui));
+            .show(ui, |ui| ceremony::ui::draw_shell(ui));
     });
+    output.textures_delta.clear();
 
     let mut text = String::new();
     for clipped in &output.shapes {
@@ -103,11 +104,11 @@ fn hovering_files_renders_drop_zone_prompt() {
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0))),
         ..Default::default()
     };
-    let output = ctx.run(input, |ctx| {
-        ceremony::ui::apply_theme(ctx);
+    ceremony::ui::apply_theme(&ctx);
+    let mut output = ctx.run_ui(input, |ui| {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let mut model = ceremony::ui::EditorModel {
                     status: String::new(),
                     player_error: None,
@@ -157,6 +158,7 @@ fn hovering_files_renders_drop_zone_prompt() {
                 let _ = ceremony::ui::draw_editor(ui, &mut model);
             });
     });
+    output.textures_delta.clear();
 
     let mut text = String::new();
     for clipped in &output.shapes {

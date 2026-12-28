@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/aircue-icon-256.png" width="96" alt="Aircue icon">
+  <img src="assets/aircue-icon-256.png" width="96" alt="Aircue Mega Charizard X logo">
 </p>
 
 <h1 align="center">Aircue</h1>
@@ -9,19 +9,11 @@
 </p>
 
 <p align="center">
-  <img src="screenshots/rev_editor_pdf_off_air.png" alt="Aircue editor off air, rehearsing a PDF page in Preview" width="860">
+  <img src="screenshots/modernized/aircue_final_logo.png" alt="Aircue editor with the modernized interface and Mega Charizard X logo" width="860">
 </p>
 
 <p align="center">
-  <img src="screenshots/fix_program_page2_on_air.png" alt="Aircue on air, with the Program window showing the live PDF page" width="860">
-</p>
-
-<p align="center">
-  <img src="screenshots/fix_overlays_centered.png" alt="Aircue Overlays window with logo, Stop / Standby screen, and ticker settings" width="860">
-</p>
-
-<p align="center">
-  <img src="screenshots/rev_program_off_air_standby_image.png" alt="Aircue Program window showing the standby image while off air" width="860">
+  <img src="screenshots/modernized/aircue_overlays_p6.png" alt="Aircue Overlays window with spacing around the logo and ticker settings" width="860">
 </p>
 
 ## Description
@@ -38,7 +30,7 @@ PowerPoint files are not opened directly. Export them to PDF first (in PowerPoin
 
 Aircue is a portable Windows app. Download the zip, extract it, and run it from the folder.
 
-1. Open the [Aircue releases](https://github.com/rj-cc/aircue/releases) page and download [Aircue-portable.zip](https://github.com/rj-cc/aircue/releases/download/v0.1.1/Aircue-portable.zip).
+1. Open the [Aircue releases](https://github.com/rj-cc/aircue/releases) page and download [Aircue-portable.zip](https://github.com/rj-cc/aircue/releases/download/v0.1.2/Aircue-portable.zip).
 2. Extract the zip to any folder, for example on your desktop or a USB drive.
 3. Open the extracted `Aircue-portable` folder and double-click `Aircue.exe`.
 
@@ -103,7 +95,8 @@ PowerPoint files (`.pptx`) are not opened directly. Export them to PDF first, th
 | Part | Used for |
 | --- | --- |
 | Rust | The application |
-| egui and eframe | The editor window, Program window, and interface |
+| egui and eframe 0.38 | The editor window, Program window, and interface |
+| shadcn-egui | Interface components and Phosphor icons |
 | libmpv, loaded with libloading | Local video playback (`libmpv-2.dll` beside `Aircue.exe`) |
 | hayro | Rendering PDF pages |
 | image | Decoding images and logos |

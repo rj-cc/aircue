@@ -1,6 +1,6 @@
 [package]
 name = "ceremony"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 description = "Aircue — portable Windows playlist player for local video, PDF, and images"
 publish = false
@@ -14,8 +14,9 @@ name = "Aircue"
 path = "src/main.rs"
 
 [dependencies]
-eframe = "0.31.1"
-egui = "0.31.1"
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
+egui = "0.38.1"
+shadcn-egui = { version = "0.12.0", features = ["icons-phosphor"] }
 libloading = "0.8"
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }

@@ -17,7 +17,8 @@ use crate::store::{
     default_database_path, is_supported_media, MediaKind, Playlist, PlaylistItem, Store,
 };
 use crate::ui::{
-    apply_theme, draw_editor, draw_overlays_window, paint_blank, paint_overlays, paint_stage, EditorModel,
+    apply_theme, draw_delete_playlist_dialog, draw_editor, draw_overlays_window, paint_blank,
+    paint_overlays, paint_stage, EditorModel,
 };
 
 enum PreloadedMedia {
@@ -39,6 +40,7 @@ pub struct ShellApp {
     selected_item: Option<i64>,
     rename_buffer: String,
     renaming: bool,
+    pending_delete_playlist: Option<(i64, String)>,
     status: String,
     texture: Option<egui::TextureHandle>,
     outgoing_texture: Option<egui::TextureHandle>,
@@ -148,6 +150,7 @@ impl ShellApp {
             selected_item: None,
             rename_buffer: String::new(),
             renaming: false,
+            pending_delete_playlist: None,
             status: "Create a playlist, then add local videos, images, or PDFs."
                 .into(),
             texture: None,
@@ -997,7 +1000,21 @@ impl ShellApp {
     }
 
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input() || self.renaming {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.pending_delete_playlist.is_some() {
+                self.pending_delete_playlist = None;
+                return;
+            }
+            if self.renaming {
+                self.renaming = false;
+                return;
+            }
+            if self.overlays_open {
+                self.overlays_open = false;
+                return;
+            }
+        }
+        if ctx.egui_wants_keyboard_input() || self.renaming || self.pending_delete_playlist.is_some() {
             return;
         }
         let (space, next, prev, f5, b, l, f11, esc) = ctx.input(|i| {
@@ -1205,8 +1222,9 @@ impl ShellApp {
 }
 
 impl eframe::App for ShellApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        apply_theme(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let now = std::time::Instant::now();
         let frame_dt = self
             .last_frame_time
@@ -1259,7 +1277,7 @@ impl eframe::App for ShellApp {
                 .raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
                 .collect();
             let hovering = !i.raw.hovered_files.is_empty();
             (dropped, hovering)
@@ -1360,10 +1378,22 @@ impl eframe::App for ShellApp {
         let mut actions = Vec::new();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 actions = draw_editor(ui, &mut model);
             });
         draw_overlays_window(ctx, &mut model, &mut actions);
+        if let Some((del_id, del_name)) = self.pending_delete_playlist.clone() {
+            match draw_delete_playlist_dialog(ctx, &del_name) {
+                Some(true) => {
+                    self.pending_delete_playlist = None;
+                    actions.push(UiAction::ConfirmDeletePlaylist(del_id));
+                }
+                Some(false) => {
+                    self.pending_delete_playlist = None;
+                }
+                None => {}
+            }
+        }
 
         self.seek_drag = model.seek_drag;
         self.volume = model.volume;
@@ -1447,7 +1477,8 @@ impl eframe::App for ShellApp {
                     .with_inner_size(win_size)
                     .with_fullscreen(fs)
                     .with_icon(app_icon()),
-                move |ctx, _class| {
+                move |vp_ui, _class| {
+                    let ctx = vp_ui.ctx().clone();
                     if needs_place {
                         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::Pos2::new(
                             pos[0], pos[1],
@@ -1456,7 +1487,7 @@ impl eframe::App for ShellApp {
                     }
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
-                        .show(ctx, |ui| {
+                        .show(vp_ui, |ui| {
                             let rect = ui.max_rect();
                             ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
                             if standby {
@@ -1592,7 +1623,18 @@ impl ShellApp {
                 }
             }
             UiAction::DeletePlaylist => {
-                if let (Some(store), Some(id)) = (&self.store, self.selected_playlist) {
+                if let Some(id) = self.selected_playlist {
+                    let name = self
+                        .playlists
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| "this playlist".into());
+                    self.pending_delete_playlist = Some((id, name));
+                }
+            }
+            UiAction::ConfirmDeletePlaylist(id) => {
+                if let Some(store) = &self.store {
                     match store.delete_playlist(id) {
                         Ok(()) => {
                             self.selected_playlist = None;
@@ -1801,6 +1843,7 @@ pub enum UiAction {
     CommitRename,
     DuplicatePlaylist,
     DeletePlaylist,
+    ConfirmDeletePlaylist(i64),
     SelectItem(i64),
     RemoveItem,
     Reorder { from: usize, to: usize },
